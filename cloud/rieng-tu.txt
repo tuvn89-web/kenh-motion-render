@@ -54,3 +54,5 @@ LS_puppet/tools/chuyen.py
 LT_may
 LT_may/src
 LT_may/public
+# --- 29/11: lane cartoon 3D (B1 tháp 5 tầng) — mã nguồn ở kho riêng ---
+LC_cartoon/src
