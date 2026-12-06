@@ -187,7 +187,8 @@ jobs:
           shopt -s nullglob
           for f in _enc/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:MAT_KHAU -in "$f" -out "$DAO/$(basename "$f" .enc)"; rm "$f"; done
           cd "$DAO"
-          for b in $(ls *__s*.mp4 2>/dev/null | sed 's/__s[0-9]*\.mp4$//' | sort -u); do
+          segs=( *__s*.mp4 )   # nullglob: không có đoạn nào → mảng rỗng (đừng dùng ls: ls không đối số sẽ liệt kê cả thư mục)
+          for b in $(printf '%s\n' "${segs[@]}" | sed 's/__s[0-9]*\.mp4$//' | sort -u); do
             ls "${b}"__s*.mp4 | sort | sed "s#^#file '$PWD/#; s#\$#'#" > _l.txt
             ffmpeg -v error -y -f concat -safe 0 -i _l.txt -c copy "$b.mp4" && rm "${b}"__s*.mp4
           done
