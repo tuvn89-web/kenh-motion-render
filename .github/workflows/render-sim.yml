@@ -1,0 +1,308 @@
+# Render video MÔ PHỎNG (2 lượt) trên máy GitHub — repo công khai → không giới hạn phút.
+# Lượt 1: clip cảnh 3D (LC_cartoon, composition DaoClip) — clip dài cắt đoạn ≤ seg khung, chia đều cho parts1 máy (scripts/dao_clips.mjs --part).
+# Lượt 2: ghép video (SIM_video, composition SimVideo) — chia khung cho parts2 máy, mỗi máy một đoạn KHÔNG tiếng (tools/render.mjs --part).
+# Ghép: nối đoạn + trộn giọng/nhạc/SFX chuẩn −14 LUFS (render.mjs --mix) → Releases của repo RIÊNG.
+# Nội dung tập + mã riêng (cloud/rieng-tu.txt) lấy từ repo riêng tư bằng KHO_TOKEN; mọi file trung gian mã hoá bằng MAT_KHAU; artifacts tự xoá.
+# File việc (cloud/jobs/<tên>.json, nhánh render-may của kho riêng):
+#   {"loai": "sim", "tai_nguyen": "tai-nguyen/SIM-Txx", "out": "SIM-Txx-video-v1", "parts1": 20, "parts2": 20, "seg": 400,
+#    "only": "S001,S002" (tuỳ chọn: chỉ các clip này, để thử), "frames": "0-1799" (tuỳ chọn: chỉ khoảng khung này ở lượt 2)}
+# Nhánh tài nguyên: dao-plan.json + public/ (run.json, timeline.json, config.json, summary.json, shotlist.json, giong/, audio/).
+name: Render mo phong
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Tên file việc trong cloud/jobs/ (kho riêng)"
+        required: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+env:
+  KHO: tuvn89-web/kenh-motion
+  KHO_REF: render-may
+
+jobs:
+  plan:
+    name: Chuẩn bị
+    runs-on: ubuntu-latest
+    outputs:
+      m1: ${{ steps.p.outputs.m1 }}
+      m2: ${{ steps.p.outputs.m2 }}
+    steps:
+      - name: Lấy file việc từ kho riêng
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+          sparse-checkout: cloud/jobs
+      - id: p
+        name: Đọc file việc, mở kho kết quả
+        env:
+          GH_TOKEN: ${{ secrets.KHO_TOKEN }}
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="_kho/cloud/jobs/$JOB_NAME"
+          [ -f "$J" ] || { echo "::error::Không thấy file việc"; exit 1; }
+          jq -e '.loai == "sim" and .tai_nguyen and .out' "$J" >/dev/null || { echo "::error::File việc thiếu loai=sim / tai_nguyen / out"; exit 1; }
+          OUT=$(jq -r '.out' "$J"); echo "::add-mask::$OUT"; echo "::add-mask::$(jq -r '.tai_nguyen' "$J")"
+          N1=$(jq -r '.parts1 // 20' "$J"); [ "$N1" -gt 20 ] && N1=20
+          N2=$(jq -r '.parts2 // 20' "$J"); [ "$N2" -gt 20 ] && N2=20
+          echo "m1=$(jq -cn --argjson n "$N1" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
+          echo "m2=$(jq -cn --argjson n "$N2" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
+          gh release create "kq-$OUT-c${{ github.run_number }}" -R "$KHO" --target "$KHO_REF" --prerelease \
+            --title "Render $OUT (mô phỏng, lần ${{ github.run_number }})" --notes "Đang render: lượt 1 $N1 máy, lượt 2 $N2 máy." >/dev/null
+          echo "Lượt 1: $N1 máy · lượt 2: $N2 máy"
+
+  luot1:
+    name: Lượt 1 · máy ${{ matrix.part }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: true
+      max-parallel: 20
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.m1) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lấy mã riêng + file việc
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+      - name: Ghép mã riêng vào code lõi, đọc file việc
+        env:
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          shopt -s nullglob globstar
+          while IFS= read -r p; do
+            [[ -z "$p" || "$p" == \#* ]] && continue
+            ( cd _kho && for f in $p; do cp -r --parents "$f" "$GITHUB_WORKSPACE/"; done ) 2>/dev/null || true
+          done < cloud/rieng-tu.txt
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="cloud/jobs/$JOB_NAME"; TN=$(jq -r '.tai_nguyen' "$J"); echo "::add-mask::$TN"; echo "::add-mask::$(jq -r '.out' "$J")"
+          echo "JOB=$J" >> "$GITHUB_ENV"; echo "TN=$TN" >> "$GITHUB_ENV"
+      - name: Lấy nội dung tập (kế hoạch clip + run)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.TN }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _tn
+          sparse-checkout: |
+            dao-plan.json
+            public/run.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: LC_cartoon/package-lock.json
+      - name: Cài thư viện
+        working-directory: LC_cartoon
+        run: npm ci --no-audit --no-fund
+      - name: Render clip của máy này
+        run: |
+          SEG=$(jq -r '.seg // 400' "$JOB"); ONLY=$(jq -r '.only // empty' "$JOB"); N=$(jq -n '${{ needs.plan.outputs.m1 }} | length')
+          jq --arg r "$GITHUB_WORKSPACE/_tn/public/run.json" --arg o "$GITHUB_WORKSPACE/_clip" '.run_src=$r | .out_dir=$o' _tn/dao-plan.json > "$RUNNER_TEMP/plan.json"
+          cd LC_cartoon
+          node scripts/dao_clips.mjs "$RUNNER_TEMP/plan.json" --part ${{ matrix.part }} --parts "$N" --seg "$SEG" ${ONLY:+--only "$ONLY"} 2>&1 | grep -v "THREE\.\|TIEN_DO" ; exit ${PIPESTATUS[0]}
+      - name: Mã hoá clip
+        env:
+          MAT_KHAU: ${{ secrets.MAT_KHAU }}
+        run: |
+          shopt -s nullglob; mkdir -p _enc
+          for f in _clip/*.mp4 _clip/S*.json; do openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:MAT_KHAU -in "$f" -out "_enc/$(basename "$f").enc"; done
+          ls _enc | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clip-${{ matrix.part }}
+          path: _enc/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
+
+  luot2:
+    name: Lượt 2 · máy ${{ matrix.part }}
+    needs: [plan, luot1]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: true
+      max-parallel: 20
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.m2) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lấy mã riêng + file việc
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+      - name: Ghép mã riêng vào code lõi, đọc file việc
+        env:
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          shopt -s nullglob globstar
+          while IFS= read -r p; do
+            [[ -z "$p" || "$p" == \#* ]] && continue
+            ( cd _kho && for f in $p; do cp -r --parents "$f" "$GITHUB_WORKSPACE/"; done ) 2>/dev/null || true
+          done < cloud/rieng-tu.txt
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="cloud/jobs/$JOB_NAME"; TN=$(jq -r '.tai_nguyen' "$J"); echo "::add-mask::$TN"; echo "::add-mask::$(jq -r '.out' "$J")"
+          echo "JOB=$J" >> "$GITHUB_ENV"; echo "TN=$TN" >> "$GITHUB_ENV"
+      - name: Lấy nội dung tập
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.TN }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _tn
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: clip-*
+          path: _enc
+          merge-multiple: true
+      - name: Giải mã clip, nối đoạn clip
+        env:
+          MAT_KHAU: ${{ secrets.MAT_KHAU }}
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
+          rm -rf _tn/.git
+          DAO="_tn/public/$(dirname "$(jq -r '.run' _tn/dao-plan.json)")"; mkdir -p "$DAO"
+          shopt -s nullglob
+          for f in _enc/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:MAT_KHAU -in "$f" -out "$DAO/$(basename "$f" .enc)"; rm "$f"; done
+          cd "$DAO"
+          for b in $(ls *__s*.mp4 2>/dev/null | sed 's/__s[0-9]*\.mp4$//' | sort -u); do
+            ls "${b}"__s*.mp4 | sort | sed "s#^#file '$PWD/#; s#\$#'#" > _l.txt
+            ffmpeg -v error -y -f concat -safe 0 -i _l.txt -c copy "$b.mp4" && rm "${b}"__s*.mp4
+          done
+          rm -f _l.txt; echo "$(ls *.mp4 | wc -l) clip · $(du -sh . | cut -f1)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: SIM_video/package-lock.json
+      - name: Cài thư viện
+        working-directory: SIM_video
+        run: npm ci --no-audit --no-fund
+      - name: Render đoạn của máy này (không tiếng)
+        run: |
+          N=$(jq -n '${{ needs.plan.outputs.m2 }} | length'); FR=$(jq -r '.frames // empty' "$JOB")
+          mkdir -p _parts; cd SIM_video
+          if [ -n "$FR" ]; then
+            A=${FR%-*}; B=${FR#*-}; P=${{ matrix.part }}
+            a=$(( A + (B - A + 1) * P / N )); b=$(( A + (B - A + 1) * (P + 1) / N - 1 ))
+            node tools/render.mjs --public "$GITHUB_WORKSPACE/_tn/public" --out "$GITHUB_WORKSPACE/_render/p.mp4" --frames "$a-$b" 2>&1 | grep -v "THREE\.\|404\|Failed to load" ; R=${PIPESTATUS[0]}
+            # --frames ra kèm tiếng → bỏ tiếng, giữ hình
+            ffmpeg -v error -y -i "$GITHUB_WORKSPACE/_render/p.mp4" -an -c:v copy "$GITHUB_WORKSPACE/_parts/part-$(printf %03d $P).mp4"; exit $R
+          fi
+          node tools/render.mjs --public "$GITHUB_WORKSPACE/_tn/public" --out "$GITHUB_WORKSPACE/_parts/part-$(printf %03d ${{ matrix.part }}).mp4" \
+            --part ${{ matrix.part }} --parts "$N" 2>&1 | grep -v "THREE\.\|404\|Failed to load" ; exit ${PIPESTATUS[0]}
+      - name: Mã hoá đoạn
+        env:
+          MAT_KHAU: ${{ secrets.MAT_KHAU }}
+        run: |
+          shopt -s nullglob; mkdir -p _enc2
+          for f in _parts/part-*.mp4; do openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:MAT_KHAU -in "$f" -out "_enc2/$(basename "$f").enc"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: _enc2/
+          retention-days: 1
+          compression-level: 0
+
+  join:
+    name: Ghép + tiếng
+    needs: [plan, luot2]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.KHO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lấy mã riêng + file việc
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+      - name: Đọc file việc
+        env:
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="_kho/cloud/jobs/$JOB_NAME"; OUT=$(jq -r '.out' "$J"); TN=$(jq -r '.tai_nguyen' "$J")
+          echo "::add-mask::$OUT"; echo "::add-mask::$TN"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"; echo "TN=$TN" >> "$GITHUB_ENV"
+          echo "TAG=kq-$OUT-c${{ github.run_number }}" >> "$GITHUB_ENV"
+      - name: Lấy nội dung tập (timeline + tiếng)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.TN }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _tn
+          sparse-checkout: public
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: _enc
+          merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: SIM_video/package-lock.json
+      - name: Cài thư viện
+        working-directory: SIM_video
+        run: npm ci --no-audit --no-fund
+      - name: Giải mã, nối đoạn, trộn tiếng, đẩy về kho riêng
+        env:
+          MAT_KHAU: ${{ secrets.MAT_KHAU }}
+        run: |
+          command -v ffmpeg >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null; }
+          mkdir -p _parts _s
+          for f in _enc/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:MAT_KHAU -in "$f" -out "_parts/$(basename "$f" .enc)"; done
+          ls _parts | sort | sed "s#^#file '$PWD/_parts/#; s#\$#'#" > list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy silent.mp4
+          ( cd SIM_video && node tools/render.mjs --public "$GITHUB_WORKSPACE/_tn/public" --mix "$GITHUB_WORKSPACE/silent.mp4" --out "$GITHUB_WORKSPACE/$OUT.mp4" )
+          ffmpeg -v error -y -i "$OUT.mp4" -c copy -movflags +faststart "$OUT.fs.mp4" && mv "$OUT.fs.mp4" "$OUT.mp4"
+          D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT.mp4")
+          for i in $(seq 0 23); do
+            t=$(awk -v d="$D" -v i="$i" 'BEGIN{print d*(i+0.5)/24}')
+            ffmpeg -v error -y -ss "$t" -i "$OUT.mp4" -frames:v 1 -vf scale=320:-1 "_s/$(printf %02d "$i").jpg"
+          done
+          ffmpeg -v error -y -pattern_type glob -i '_s/*.jpg' -vf tile=6x4 "$OUT.sheet.jpg"
+          gh release upload "$TAG" -R "$KHO" "$OUT.mp4" "$OUT.sheet.jpg" --clobber >/dev/null
+          gh release edit "$TAG" -R "$KHO" --notes "Xong: $OUT.mp4 — $(du -h "$OUT.mp4" | cut -f1), $(printf '%.1f' "$D") s. Mô phỏng 2 lượt, repo công khai, lần ${{ github.run_number }}." >/dev/null
+          echo "Xong, thời lượng $(printf '%.1f' "$D") s"
+
+  don-dep:
+    name: Xoá dấu vết
+    needs: [plan, luot1, luot2, join]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Xoá artifacts của lần chạy này
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" -q '.artifacts[].id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id"
+          done
+          echo "Đã xoá artifacts"

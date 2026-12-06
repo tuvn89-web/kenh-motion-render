@@ -52,7 +52,9 @@ LS_puppet/src/Test.tsx
 LS_puppet/src/scenes/Shots.tsx
 LS_puppet/tools/chuyen.py
 LT_may
-LT_may/src
-LT_may/public
 # --- 29/11: lane cartoon 3D (B1 tháp 5 tầng) — mã nguồn ở kho riêng ---
 LC_cartoon/src
+# --- 06/12: lane mô phỏng đảo — mã hình (SIM_video/src) + công cụ Python ở kho riêng; lượt 1 dùng LC_cartoon/src (đã riêng) ---
+SIM_video/src
+SIM_video/tools/*.py
+LC_cartoon/dao-plan-*.json
