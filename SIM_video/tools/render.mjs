@@ -13,7 +13,7 @@ import path from 'path'; import fs from 'fs'; import { execFileSync, spawnSync }
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const WIN = process.platform === 'win32';
-const OUT = path.resolve(arg('out', 'out/video.mp4')); const CH = +arg('chunk', 600); const GL = arg('gl', WIN ? 'angle' : 'swiftshader');
+const OUT = path.resolve(arg('out', 'out/video.mp4')); const CH = +arg('chunk', 600); const GL = arg('gl', WIN ? 'angle' : 'swangle'); // Linux: swangle (Chrome mới bỏ WebGL qua 'swiftshader' — máy GitHub báo "Error creating WebGL context")
 const BROWSER = arg('browser', !WIN && fs.existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : null);
 // ffmpeg: biến môi trường FFMPEG → ffmpeg hệ thống → bản kèm Remotion (thiếu ebur128/alimiter)
 const findFF = () => {
