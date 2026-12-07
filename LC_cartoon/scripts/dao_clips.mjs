@@ -53,10 +53,10 @@ const totalF = todo.reduce((s, u) => s + u.b - u.a + 1, 0);
 let doneF = 0; const log = [];
 for (const [k, u] of todo.entries()) {
   const c = u.c, frames = u.b - u.a + 1, seg = PART !== null;
-  const props = { run: plan.run, year: c.year, frames: c.frames, cam: c.cam, light: c.light ?? "day", t: c.t ?? 0 };
+  const props = { run: plan.run, year: c.year, frames: c.frames, cam: c.cam, light: c.light ?? "day", t: c.t ?? 0, ev: c.ev ?? [], mua: c.mua, luat: plan.luat ?? {} }; // v2 07/12: chủ đề cảnh + mùa + luật phe (cảnh động)
   const composition = { ...comp0, durationInFrames: seg ? c.frames : frames, props, defaultProps: props };
-  let cam = null;
-  const onBrowserLog = (l) => { if (l.text.startsWith("DAO_CAM ")) cam = JSON.parse(l.text.slice(8)); else if (l.type === "error") console.log("  [trình duyệt]", l.text.slice(0, 240)); };
+  let cam = null, dong = null;
+  const onBrowserLog = (l) => { if (l.text.startsWith("DAO_CAM ")) cam = JSON.parse(l.text.slice(8)); else if (l.text.startsWith("DAO_DONG ")) dong = JSON.parse(l.text.slice(9)); else if (l.type === "error") console.log("  [trình duyệt]", l.text.slice(0, 240)); };
   const tc = Date.now();
   if (STILL) {
     for (const [nm, fr] of [["dau", 0], ["giua", Math.floor(frames / 2)], ["cuoi", frames - 1]]) {
@@ -77,7 +77,7 @@ for (const [k, u] of todo.entries()) {
       }
     }
   }
-  if (cam) fs.writeFileSync(path.join(outDir, c.file + ".json"), JSON.stringify({ id: c.id, year: c.year, frames: c.frames, cam: c.cam, ...cam }));
+  if (cam) fs.writeFileSync(path.join(outDir, c.file + ".json"), JSON.stringify({ id: c.id, year: c.year, frames: c.frames, cam: c.cam, ...cam, ...(dong ? { dong } : {}) }));
   doneF += frames;
   const s = (Date.now() - tc) / 1000;
   log.push({ id: c.id, file: u.name, frames, s: +s.toFixed(1), s_per_frame: +(s / frames).toFixed(3), build_ms: cam?.info?.ms });
