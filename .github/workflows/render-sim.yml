@@ -287,7 +287,18 @@ jobs:
           ls _parts | sort | sed "s#^#file '$PWD/_parts/#; s#\$#'#" > list.txt
           ffmpeg -v error -y -f concat -safe 0 -i list.txt -c copy silent.mp4
           ( cd SIM_video && node tools/render.mjs --public "$GITHUB_WORKSPACE/_tn/public" --mix "$GITHUB_WORKSPACE/silent.mp4" --out "$GITHUB_WORKSPACE/$OUT.mp4" )
-          ffmpeg -v error -y -i "$OUT.mp4" -c copy -movflags +faststart "$OUT.fs.mp4" && mv "$OUT.fs.mp4" "$OUT.mp4"
+          # 07/12: cảnh nhiều tán lá làm mp4 lên ~60 Mbps (1 tập 20 phút > 2 GiB, quá giới hạn 1 file Release) → nén lại khi > 14 Mbps
+          BR=$(ffprobe -v error -show_entries format=bit_rate -of csv=p=0 "$OUT.mp4"); BR=${BR%%.*}
+          if [ "${BR:-0}" -gt 14000000 ]; then
+            for MR in 12 8; do
+              ffmpeg -v error -y -i "$OUT.mp4" -c:v libx264 -preset veryfast -crf 20 -maxrate ${MR}M -bufsize $((MR*2))M -c:a copy -movflags +faststart "$OUT.fs.mp4"
+              [ "$(stat -c %s "$OUT.fs.mp4")" -lt 2000000000 ] && break
+            done
+            echo "Nén lại: $((BR/1000000)) Mbps → tối đa ${MR} Mbps, $(du -h "$OUT.fs.mp4" | cut -f1)"
+          else
+            ffmpeg -v error -y -i "$OUT.mp4" -c copy -movflags +faststart "$OUT.fs.mp4"
+          fi
+          mv "$OUT.fs.mp4" "$OUT.mp4"
           D=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$OUT.mp4")
           for i in $(seq 0 23); do
             t=$(awk -v d="$D" -v i="$i" 'BEGIN{print d*(i+0.5)/24}')
