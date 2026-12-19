@@ -11,15 +11,16 @@ RES=${RES:-1920x1080}; FPS=${FPS:-30}; SPF=${SPF:-14}; CRF=${CRF:-17}; GODOT=${G
 W=${W:-${RUNNER_TEMP:-/tmp}/khung_$$}
 mkdir -p "$OUTD" "$W"
 STAT="$OUTD/_thong-ke-${MAY:-0}-${DOT:-1}.tsv"; : > "$STAT"
-up() {  # đẩy file lên Release, thử 4 lần
+up() {  # đẩy file lên Release, thử 4 lần (biến riêng: trước đây "i" chung với vòng đơn vị → bỏ sót đơn vị sau)
+  local i
   [ -n "${REPO:-}" ] || return 0
   for i in 1 2 3 4; do gh release upload "$REL" -R "$REPO" "$@" --clobber >/dev/null 2>&1 && return 0; sleep $((i * 10)); done
   echo "::warning::đẩy hỏng: $*"; return 1
 }
 have=""; [ -n "${REPO:-}" ] && have=$(bash "$(dirname "$0")/tai.sh" ds "$REPO" "$REL")
-n_u=$(jq length "$UNITS"); fail=0; stop=0; done_f=0; done_s=0
+n_u=$(jq length "$UNITS"); seen=0; fail=0; stop=0; done_f=0; done_s=0
 for ((i = 0; i < n_u; i++)); do
-  U=$(jq -c ".[$i]" "$UNITS"); s=$(jq -r .s <<<"$U"); k0=$(jq -r .k0 <<<"$U"); n=$(jq -r .n <<<"$U"); uid=$(jq -r .u <<<"$U")
+  seen=$((seen + 1)); U=$(jq -c ".[$i]" "$UNITS"); s=$(jq -r .s <<<"$U"); k0=$(jq -r .k0 <<<"$U"); n=$(jq -r .n <<<"$U"); uid=$(jq -r .u <<<"$U")
   # đã có đủ trên Release (máy khác / lần trước làm rồi) → bỏ
   miss=0; for f in $(jq -r '.clips[].file' <<<"$U"); do grep -qx "$f.mp4" <<<"$have" && grep -qx "$f.json" <<<"$have" || miss=1; done
   [ $miss = 0 ] && { echo "= $uid đã có, bỏ"; continue; }
@@ -66,6 +67,7 @@ for ((i = 0; i < n_u; i++)); do
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$uid" "$n" "$dt" "${b:-}" "${ms:-}" "$(( dt / n ))" | tee -a "$STAT"
   echo "✓ $((i + 1))/$n_u $uid · $n khung · $dt s (dựng ${b:-?} ms, ${ms:-?} ms/khung)"
 done
+[ $stop = 0 ] && [ $seen -ne $n_u ] && { echo "::error::chỉ duyệt $seen/$n_u đơn vị"; fail=1; }
 tar -C "$OUTD" -czf "$OUTD/_log-${MAY:-0}-${DOT:-1}.tar.gz" _log "$(basename "$STAT")" 2>/dev/null; up "$OUTD/_log-${MAY:-0}-${DOT:-1}.tar.gz"
 echo "XONG máy ${MAY:-0}: $done_f khung trong $done_s s · dừng hạn giờ=$stop · lỗi=$fail"
 exit $fail
