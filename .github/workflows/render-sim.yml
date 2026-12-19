@@ -6,7 +6,8 @@
 # File việc (cloud/jobs/<tên>.json, nhánh render-may của kho riêng):
 #   {"loai": "sim", "tai_nguyen": "tai-nguyen/SIM-Txx", "out": "SIM-Txx-video-v1", "parts1": 20, "parts2": 20, "seg": 400,
 #    "only": "S001,S002" (tuỳ chọn: chỉ các clip này, để thử), "frames": "0-1799" (tuỳ chọn: chỉ khoảng khung này ở lượt 2),
-#    "kho_tap": "<chủ>/<repo season>" (tuỳ chọn, 07/12: nhánh tài nguyên đọc ở repo này và video đẩy vào Releases của repo này; bỏ trống = repo KHO như cũ)}
+#    "kho_tap": "<chủ>/<repo season>" (tuỳ chọn, 07/12: nhánh tài nguyên đọc ở repo này và video đẩy vào Releases của repo này; bỏ trống = repo KHO như cũ),
+#    "lop1": "godot-<out>" (tuỳ chọn, 19/12: BỎ lượt 1 — clip <file>.mp4 + <file>.json lấy từ Release này của repo KHO, do workflow "Render Godot" vẽ)}
 # Nhánh tài nguyên: dao-plan.json + public/ (run.json, timeline.json, config.json, summary.json, shotlist.json, giong/, audio/).
 name: Render mo phong
 
@@ -36,6 +37,7 @@ jobs:
     outputs:
       m1: ${{ steps.p.outputs.m1 }}
       m2: ${{ steps.p.outputs.m2 }}
+      bo1: ${{ steps.p.outputs.bo1 }}
     steps:
       - name: Lấy file việc từ kho riêng
         uses: actions/checkout@v4
@@ -61,6 +63,7 @@ jobs:
           N2=$(jq -r '.parts2 // 20' "$J"); [ "$N2" -gt 20 ] && N2=20
           echo "m1=$(jq -cn --argjson n "$N1" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
           echo "m2=$(jq -cn --argjson n "$N2" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
+          L1=$(jq -r '.lop1 // empty' "$J"); [ -n "$L1" ] && { gh release view "$L1" -R "$KHO" >/dev/null || { echo "::error::Không thấy Release clip lượt 1"; exit 1; }; echo "bo1=1" >> "$GITHUB_OUTPUT"; echo "Lượt 1: lấy clip Godot từ Release"; }
           gh release create "kq-$OUT-c${{ github.run_number }}" -R "$TAP" --target "$TGT" --prerelease \
             --title "Render $OUT (mô phỏng, lần ${{ github.run_number }})" --notes "Đang render: lượt 1 $N1 máy, lượt 2 $N2 máy." >/dev/null
           echo "Lượt 1: $N1 máy · lượt 2: $N2 máy"
@@ -68,6 +71,7 @@ jobs:
   luot1:
     name: Lượt 1 · máy ${{ matrix.part }}
     needs: plan
+    if: needs.plan.outputs.bo1 != '1'
     runs-on: ubuntu-latest
     timeout-minutes: 330
     strategy:
@@ -140,6 +144,7 @@ jobs:
   luot2:
     name: Lượt 2 · máy ${{ matrix.part }}
     needs: [plan, luot1]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.luot1.result == 'success' || (needs.luot1.result == 'skipped' && needs.plan.outputs.bo1 == '1')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     strategy:
@@ -177,6 +182,7 @@ jobs:
           token: ${{ secrets.KHO_TOKEN }}
           path: _tn
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.bo1 != '1'
         with:
           pattern: clip-*
           path: _enc
@@ -184,12 +190,22 @@ jobs:
       - name: Giải mã clip, nối đoạn clip
         env:
           MAT_KHAU: ${{ secrets.MAT_KHAU }}
+          GH_TOKEN: ${{ secrets.KHO_TOKEN }}
         run: |
           command -v ffmpeg >/dev/null || { for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null && break; echo "apt ffmpeg lần $i hỏng, thử lại"; sleep $((i*15)); done; }; command -v ffmpeg >/dev/null || { echo "apt không có ffmpeg → tải bản tĩnh"; curl -fsSL --retry 4 -o /tmp/ff.tar.xz https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz && tar -xJf /tmp/ff.tar.xz -C /tmp && sudo cp /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffmpeg /tmp/ffmpeg-master-latest-linux64-gpl/bin/ffprobe /usr/local/bin/; }; ffmpeg -version | head -1
           rm -rf _tn/.git
           DAO="_tn/public/$(dirname "$(jq -r '.run' _tn/dao-plan.json)")"; mkdir -p "$DAO"
           shopt -s nullglob
           for f in _enc/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:MAT_KHAU -in "$f" -out "$DAO/$(basename "$f" .enc)"; rm "$f"; done
+          L1=$(jq -r '.lop1 // empty' "$JOB")
+          if [ -n "$L1" ]; then
+            # clip Godot (lượt 1 vẽ riêng): chỉ lấy clip có trong kế hoạch của nhánh tài nguyên này
+            jq -r '.clips[].file | (. + ".mp4"), (. + ".json")' _tn/dao-plan.json > _can.txt
+            gh release view "$L1" -R "$KHO" --json assets -q '.assets[].name' | grep -Fxf _can.txt > _co.txt || true
+            echo "Clip Godot: $(grep -c '\.mp4$' _co.txt) / $(jq '.clips | length' _tn/dao-plan.json) clip của kế hoạch"
+            split -l 40 _co.txt _co_; for l in _co_*; do args=(); while read -r a; do args+=(-p "$a"); done < "$l"; gh release download "$L1" -R "$KHO" -D "$DAO" --clobber "${args[@]}"; done
+            rm -f _can.txt _co.txt _co_*
+          fi
           cd "$DAO"
           segs=( *__s*.mp4 )   # nullglob: không có đoạn nào → mảng rỗng (đừng dùng ls: ls không đối số sẽ liệt kê cả thư mục)
           for b in $(printf '%s\n' "${segs[@]}" | sed 's/__s[0-9]*\.mp4$//' | sort -u); do
@@ -234,6 +250,7 @@ jobs:
   join:
     name: Ghép + tiếng
     needs: [plan, luot2]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.luot2.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.KHO_TOKEN }}

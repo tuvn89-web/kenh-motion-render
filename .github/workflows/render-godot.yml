@@ -1,0 +1,214 @@
+# Render LƯỢT 1 bằng GODOT (đảo mô phỏng, 3_may/godot-dao của pixel-kho) trên máy GitHub — repo công khai → không giới hạn phút.
+# Máy GitHub không có GPU: Godot 4.8 chạy Vulkan llvmpipe (mesa-vulkan-drivers) dưới xvfb, ~7–14 s / khung 1080p trên 4 nhân.
+# Mỗi máy nhận một danh sách ĐƠN VỊ (cloud/godot/chia.py: các clip liền nhau của một cảnh, ≤ seg khung, một lần mở Godot),
+# vẽ xong đơn vị nào đẩy NGAY <file>.mp4 + <file>.json (meta lượt 1) lên Release "godot-<out>" của repo riêng → chạy lại là làm tiếp.
+# Một máy GitHub chạy tối đa 6 giờ: máy tự dừng trước hạn (het_gio phút), job "Chạy tiếp" tự mở lượt sau cho phần còn thiếu
+# (chia lại đều cho các máy), tới khi đủ hoặc quá dot_max lượt. Máy khác (laptop) đẩy clip lên cùng Release thì trạm tự bỏ clip đó.
+# Ghép tập (HUD + bản đồ + tiếng): workflow "Render mo phong" với file việc có "lop1": "godot-<out>" (bỏ lượt 1, lấy clip từ Release).
+# File việc (cloud/jobs/<tên>.json, nhánh render-may của kho riêng):
+#   {"loai": "godot", "du_lieu": "<sha commit render-may chứa cloud/godot-du-lieu/>", "out": "SIM-T02-godot-v1",
+#    "parts": 20, "seg": 360, "res": "1920x1080", "crf": 17, "het_gio": 320, "dot_max": 4, "tu_dong": true,
+#    "bo": "D082-S147,…" (tuỳ chọn: cảnh / clip để dành cho laptop), "chi": "S141,S142" (tuỳ chọn: chỉ các clip này, để thử),
+#    "keep_png": 0 (1 = giữ ảnh PNG khung giữa mỗi đơn vị trong gói log, để so điểm ảnh)}
+name: Render Godot
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Tên file việc trong cloud/jobs/ (kho riêng)"
+        required: true
+      dot:
+        description: "Lượt thứ mấy (để 1; trạm tự tăng khi chạy tiếp)"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+env:
+  KHO: tuvn89-web/kenh-motion
+  KHO_REF: render-may
+
+jobs:
+  plan:
+    name: Chuẩn bị
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+      chia: ${{ steps.p.outputs.chia }}
+      n: ${{ steps.p.outputs.n }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lấy file việc từ kho riêng
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+          sparse-checkout: cloud/jobs
+      - name: Đọc file việc
+        env:
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="_kho/cloud/jobs/$JOB_NAME"
+          [ -f "$J" ] || { echo "::error::Không thấy file việc"; exit 1; }
+          jq -e '.loai == "godot" and .du_lieu and .out' "$J" >/dev/null || { echo "::error::File việc thiếu loai=godot / du_lieu / out"; exit 1; }
+          OUT=$(jq -r '.out' "$J"); echo "::add-mask::$OUT"
+          echo "J=$J" >> "$GITHUB_ENV"; echo "DL=$(jq -r '.du_lieu' "$J")" >> "$GITHUB_ENV"
+          echo "TAG=godot-$OUT" >> "$GITHUB_ENV"
+      - name: Lấy bảng clip của gói dữ liệu
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.DL }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _dl
+          sparse-checkout: cloud/godot-du-lieu/ep02/manifest.json
+          sparse-checkout-cone-mode: false
+      - id: p
+        name: Mở Release kết quả, chia phần còn thiếu cho các máy
+        env:
+          GH_TOKEN: ${{ secrets.KHO_TOKEN }}
+        run: |
+          gh release view "$TAG" -R "$KHO" >/dev/null 2>&1 || gh release create "$TAG" -R "$KHO" --target "$KHO_REF" --prerelease \
+            --title "Render Godot lượt 1 (clip đảo)" --notes "Đang render. Mỗi clip: <file>.mp4 + <file>.json; _log-<máy>-<lượt>.tar.gz: log + thống kê s/khung." >/dev/null
+          gh release view "$TAG" -R "$KHO" --json assets -q '.assets[].name' > xong.txt || true
+          N=$(jq -r '.parts // 20' "$J"); [ "$N" -gt 20 ] && N=20
+          python3 cloud/godot/chia.py _dl/cloud/godot-du-lieu/ep02/manifest.json --parts "$N" --xong xong.txt \
+            --seg "$(jq -r '.seg // 360' "$J")" --bo "$(jq -r '.bo // ""' "$J")" --chi "$(jq -r '.chi // ""' "$J")" \
+            --frames-max "$(jq -r '.frames_max // 0' "$J")" --ra chia.json
+          n=$(jq '.parts | length' chia.json)
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cn --argjson n "$n" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
+          echo "chia=$(jq -c '{parts: .parts}' chia.json)" >> "$GITHUB_OUTPUT"
+          echo "Lượt ${{ inputs.dot }}: $(jq -r '"\(.con) clip · \(.khung) khung còn thiếu → \(.parts|length) máy, tải \(.tai|min)–\(.tai|max)"' chia.json 2>/dev/null || echo "đủ rồi")"
+
+  render:
+    name: Máy ${{ matrix.part }}
+    needs: plan
+    if: needs.plan.outputs.n != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Giờ bắt đầu
+        run: echo "T_BAT_DAU=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - name: Lấy file việc từ kho riêng
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+          sparse-checkout: cloud/jobs
+      - name: Đọc file việc
+        env:
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="_kho/cloud/jobs/$JOB_NAME"; OUT=$(jq -r '.out' "$J"); echo "::add-mask::$OUT"
+          {
+            echo "TAG=godot-$OUT"; echo "DL=$(jq -r '.du_lieu' "$J")"; echo "RES=$(jq -r '.res // "1920x1080"' "$J")"
+            echo "CRF=$(jq -r '.crf // 17' "$J")"; echo "HET=$(jq -r '.het_gio // 320' "$J")"; echo "KEEP_PNG=$(jq -r '.keep_png // 0' "$J")"
+            echo "EXTRA=$(jq -r '.extra // ""' "$J")"
+          } >> "$GITHUB_ENV"
+      - name: Lấy mã Godot + dữ liệu cảnh (đúng commit của gói)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.DL }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _dl
+          sparse-checkout: cloud/godot-du-lieu
+      - name: Godot 4.8 (để dành giữa các lần chạy)
+        id: gd
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-4.8-stable-linux-x86_64
+      - name: Cài Vulkan llvmpipe + xvfb + ffmpeg, Godot nếu chưa có
+        run: |
+          for i in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers xvfb xauth ffmpeg >/dev/null && break; echo "apt lần $i hỏng, thử lại"; sleep $((i*15)); done
+          if [ ! -x ~/godot/godot ]; then
+            mkdir -p ~/godot && curl -fsSL --retry 4 -o /tmp/g.zip https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+            unzip -q -o /tmp/g.zip -d ~/godot && mv ~/godot/Godot_v4.8-stable_linux.x86_64 ~/godot/godot
+          fi
+          ~/godot/godot --version; dpkg -l mesa-vulkan-drivers | tail -1 | awk '{print "mesa", $3}'; nproc; free -g | head -2
+          D=_dl/cloud/godot-du-lieu
+          ~/godot/godot --headless --path "$D/godot-dao" --import > /tmp/import.log 2>&1 || { tail -20 /tmp/import.log; exit 1; }
+          echo "mã Godot: $(cat "$D/godot-dao/.sha" 2>/dev/null)"
+      - name: Vẽ các đơn vị của máy này
+        env:
+          GH_TOKEN: ${{ secrets.KHO_TOKEN }}
+          UNITS_JSON: ${{ toJSON(fromJSON(needs.plan.outputs.chia).parts[matrix.part]) }}
+        run: |
+          printf '%s' "$UNITS_JSON" > "$RUNNER_TEMP/units.json"
+          D="$GITHUB_WORKSPACE/_dl/cloud/godot-du-lieu"
+          UNITS="$RUNNER_TEMP/units.json" DATA="$D/ep02" PROJ="$D/godot-dao" OUTD="$RUNNER_TEMP/ra" REPO="$KHO" REL="$TAG" \
+          GODOT="$HOME/godot/godot" MAY=${{ matrix.part }} DOT=${{ inputs.dot }} HAN=$(( T_BAT_DAU + HET * 60 )) \
+            bash cloud/godot/lam.sh 2>&1 | grep -v -E "^campos |^clip frame |^mblur |ALSA|audio" ; exit ${PIPESTATUS[0]}
+
+  tiep:
+    name: Chạy tiếp
+    needs: [plan, render]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.n != '0'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lấy file việc từ kho riêng
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.KHO_REF }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _kho
+          sparse-checkout: cloud/jobs
+      - name: Đọc file việc
+        env:
+          JOB_NAME: ${{ inputs.job }}
+        run: |
+          echo "::add-mask::$JOB_NAME"; echo "::add-mask::${JOB_NAME%.json}"
+          J="_kho/cloud/jobs/$JOB_NAME"; OUT=$(jq -r '.out' "$J"); echo "::add-mask::$OUT"
+          echo "J=$J" >> "$GITHUB_ENV"; echo "TAG=godot-$OUT" >> "$GITHUB_ENV"; echo "DL=$(jq -r '.du_lieu' "$J")" >> "$GITHUB_ENV"
+      - name: Lấy bảng clip của gói dữ liệu
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KHO }}
+          ref: ${{ env.DL }}
+          token: ${{ secrets.KHO_TOKEN }}
+          path: _dl
+          sparse-checkout: cloud/godot-du-lieu/ep02/manifest.json
+          sparse-checkout-cone-mode: false
+      - name: Đếm phần còn thiếu, mở lượt sau nếu cần
+        env:
+          GH_TOKEN: ${{ secrets.KHO_TOKEN }}
+          GH_RUN: ${{ github.token }}
+          JOB_NAME: ${{ inputs.job }}
+          DOT: ${{ inputs.dot }}
+        run: |
+          gh release view "$TAG" -R "$KHO" --json assets -q '.assets[].name' > xong.txt
+          python3 cloud/godot/chia.py _dl/cloud/godot-du-lieu/ep02/manifest.json --parts 20 --xong xong.txt \
+            --bo "$(jq -r '.bo // ""' "$J")" --chi "$(jq -r '.chi // ""' "$J")" --frames-max "$(jq -r '.frames_max // 0' "$J")" --ra chia.json
+          CON=$(jq '.con' chia.json); KH=$(jq '.khung' chia.json); MAX=$(jq -r '.dot_max // 4' "$J"); AUTO=$(jq -r 'if .tu_dong == false then "0" else "1" end' "$J")
+          TONG=$(jq '.clips' _dl/cloud/godot-du-lieu/ep02/manifest.json)
+          gh release edit "$TAG" -R "$KHO" --notes "Sau lượt $DOT (lần chạy ${{ github.run_number }}): còn thiếu $CON clip · $KH khung (cả tập $TONG clip, trừ phần để dành 'bo'). Log: _log-<máy>-<lượt>.tar.gz." >/dev/null
+          echo "Còn thiếu $CON clip · $KH khung"
+          if [ "$CON" -gt 0 ] && [ "$AUTO" = 1 ] && [ "$DOT" -lt "$MAX" ]; then
+            GH_TOKEN="$GH_RUN" gh workflow run render-godot.yml -R "${{ github.repository }}" --ref "${{ github.ref_name }}" -f job="$JOB_NAME" -f dot=$((DOT + 1))
+            echo "Đã mở lượt $((DOT + 1))"
+          elif [ "$CON" -gt 0 ]; then
+            echo "::warning::Còn $CON clip — không tự chạy tiếp (tu_dong=false hoặc đã $DOT/$MAX lượt). Chạy lại workflow với cùng file việc."
+          fi
