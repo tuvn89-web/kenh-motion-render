@@ -5,7 +5,7 @@
                   [--frames-max 0] [--may laptop=0.3] [--ra chia.json]
 
 - Một đơn vị = một lần mở Godot trên MỘT cảnh: các clip liền nhau (hở ≤ gap khung) gộp lại tới ≤ seg khung
-  (dựng cảnh + 10 khung chạy đà tốn ~3 phút, gộp clip đỡ dựng lại). Clip không bao giờ bị cắt (dài nhất ep02: 334 khung).
+  (dựng cảnh + 10 khung chạy đà tốn ~3 phút, gộp clip đỡ dựng lại). Clip không bao giờ bị cắt (dài nhất T02: 334 khung).
 - --xong: danh sách tên file đã có (mỗi dòng một tên, vd asset của Release kết quả) → clip có cả <file>.mp4 và <file>.json thì bỏ.
 - --bo: cảnh / clip để dành cho máy khác (laptop); --chi: chỉ làm các cảnh / clip này (chạy thử).
 - --may tên=tỉ lệ: tách TRỌN CẢNH (cùng một máy vẽ cả cảnh — tránh lệch hình giữa hai clip liền nhau) cho máy đó, phần còn lại chia --parts.

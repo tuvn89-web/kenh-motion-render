@@ -63,7 +63,7 @@ jobs:
           N2=$(jq -r '.parts2 // 20' "$J"); [ "$N2" -gt 20 ] && N2=20
           echo "m1=$(jq -cn --argjson n "$N1" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
           echo "m2=$(jq -cn --argjson n "$N2" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"
-          L1=$(jq -r '.lop1 // empty' "$J"); [ -n "$L1" ] && { gh release view "$L1" -R "$KHO" >/dev/null || { echo "::error::Không thấy Release clip lượt 1"; exit 1; }; echo "bo1=1" >> "$GITHUB_OUTPUT"; echo "Lượt 1: lấy clip Godot từ Release"; }
+          L1=$(jq -r '.lop1 // empty' "$J"); [ -n "$L1" ] && { gh api "repos/$KHO/releases/tags/$L1" >/dev/null || { echo "::error::Không thấy Release clip lượt 1"; exit 1; }; echo "bo1=1" >> "$GITHUB_OUTPUT"; echo "Lượt 1: lấy clip Godot từ Release"; }
           gh release create "kq-$OUT-c${{ github.run_number }}" -R "$TAP" --target "$TGT" --prerelease \
             --title "Render $OUT (mô phỏng, lần ${{ github.run_number }})" --notes "Đang render: lượt 1 $N1 máy, lượt 2 $N2 máy." >/dev/null
           echo "Lượt 1: $N1 máy · lượt 2: $N2 máy"
@@ -201,10 +201,10 @@ jobs:
           if [ -n "$L1" ]; then
             # clip Godot (lượt 1 vẽ riêng): chỉ lấy clip có trong kế hoạch của nhánh tài nguyên này
             jq -r '.clips[].file | (. + ".mp4"), (. + ".json")' _tn/dao-plan.json > _can.txt
-            gh release view "$L1" -R "$KHO" --json assets -q '.assets[].name' | grep -Fxf _can.txt > _co.txt || true
+            bash cloud/godot/tai.sh ds "$KHO" "$L1" | grep -Fxf _can.txt > _co.txt || true
             echo "Clip Godot: $(grep -c '\.mp4$' _co.txt) / $(jq '.clips | length' _tn/dao-plan.json) clip của kế hoạch"
-            split -l 40 _co.txt _co_; for l in _co_*; do args=(); while read -r a; do args+=(-p "$a"); done < "$l"; gh release download "$L1" -R "$KHO" -D "$DAO" --clobber "${args[@]}"; done
-            rm -f _can.txt _co.txt _co_*
+            bash cloud/godot/tai.sh get "$KHO" "$L1" "$DAO" _co.txt
+            rm -f _can.txt _co.txt
           fi
           cd "$DAO"
           segs=( *__s*.mp4 )   # nullglob: không có đoạn nào → mảng rỗng (đừng dùng ls: ls không đối số sẽ liệt kê cả thư mục)

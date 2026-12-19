@@ -8,7 +8,7 @@
 #   SPF    ước s / khung lúc đầu (14)     CRF   17                     GODOT lệnh godot (mặc định godot)   EXTRA thêm đối số cho cảnh
 set -uo pipefail
 RES=${RES:-1920x1080}; FPS=${FPS:-30}; SPF=${SPF:-14}; CRF=${CRF:-17}; GODOT=${GODOT:-godot}; HAN=${HAN:-0}; EXTRA=${EXTRA:-}
-W=${W:-$RUNNER_TEMP/khung}; [ -n "${RUNNER_TEMP:-}" ] || W=/tmp/khung_$$
+W=${W:-${RUNNER_TEMP:-/tmp}/khung_$$}
 mkdir -p "$OUTD" "$W"
 STAT="$OUTD/_thong-ke-${MAY:-0}-${DOT:-1}.tsv"; : > "$STAT"
 up() {  # đẩy file lên Release, thử 4 lần
@@ -16,7 +16,7 @@ up() {  # đẩy file lên Release, thử 4 lần
   for i in 1 2 3 4; do gh release upload "$REL" -R "$REPO" "$@" --clobber >/dev/null 2>&1 && return 0; sleep $((i * 10)); done
   echo "::warning::đẩy hỏng: $*"; return 1
 }
-have=""; [ -n "${REPO:-}" ] && have=$(gh release view "$REL" -R "$REPO" --json assets -q '.assets[].name' 2>/dev/null)
+have=""; [ -n "${REPO:-}" ] && have=$(bash "$(dirname "$0")/tai.sh" ds "$REPO" "$REL")
 n_u=$(jq length "$UNITS"); fail=0; stop=0; done_f=0; done_s=0
 for ((i = 0; i < n_u; i++)); do
   U=$(jq -c ".[$i]" "$UNITS"); s=$(jq -r .s <<<"$U"); k0=$(jq -r .k0 <<<"$U"); n=$(jq -r .n <<<"$U"); uid=$(jq -r .u <<<"$U")
@@ -46,7 +46,7 @@ for ((i = 0; i < n_u; i++)); do
     echo "✗ $uid lần $attempt: $nf/$n khung sau $dt s"; tail -5 "$log"
   done
   if [ $ok = 0 ]; then fail=1; up "$log"; continue; fi
-  ms=$(grep -o 'clip ms/frame mean [0-9.]*' "$log" | awk '{print $4}'); b=$(grep -o 'built in [0-9]*' "$log" | awk '{print $3}')
+  ms=$(grep -o 'clip ms/frame mean [0-9.]*' "$log" | tail -1 | awk '{printf "%d", $4}'); b=$(grep -o 'built in [0-9]*' "$log" | tail -1 | awk '{print $3}')
   files=()
   for c in $(jq -c '.clips[]' <<<"$U"); do
     f=$(jq -r .file <<<"$c"); off=$(( $(jq -r .f0 <<<"$c") - k0 )); m=$(jq -r .frames <<<"$c")
@@ -61,7 +61,7 @@ for ((i = 0; i < n_u; i++)); do
   ffmpeg -v error -y -i "$W/f_$(printf %04d $(( n / 2 ))).png" -q:v 3 "$OUTD/_log/$uid.jpg"
   [ "${KEEP_PNG:-0}" = 1 ] && cp "$W/f_$(printf %04d $(( n / 2 ))).png" "$OUTD/_log/$uid.png"
   up "${files[@]}" || fail=1
-  rm -f "${files[@]}"; rm -f "$W"/f_*.png
+  [ -n "${REPO:-}" ] && rm -f "${files[@]}"; rm -f "$W"/f_*.png
   done_f=$(( done_f + n )); done_s=$(( done_s + dt ))
   printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$uid" "$n" "$dt" "${b:-}" "${ms:-}" "$(( dt / n ))" | tee -a "$STAT"
   echo "✓ $((i + 1))/$n_u $uid · $n khung · $dt s (dựng ${b:-?} ms, ${ms:-?} ms/khung)"
