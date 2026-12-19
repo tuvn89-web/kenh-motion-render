@@ -21,7 +21,8 @@ have=""; [ -n "${REPO:-}" ] && have=$(bash "$(dirname "$0")/tai.sh" ds "$REPO" "
 n_u=$(jq length "$UNITS"); seen=0; fail=0; stop=0; done_f=0; done_s=0
 for ((i = 0; i < n_u; i++)); do
   seen=$((seen + 1)); U=$(jq -c ".[$i]" "$UNITS"); s=$(jq -r .s <<<"$U"); k0=$(jq -r .k0 <<<"$U"); n=$(jq -r .n <<<"$U"); uid=$(jq -r .u <<<"$U")
-  # đã có đủ trên Release (máy khác / lần trước làm rồi) → bỏ
+  # đã có đủ trên Release (máy khác / laptop / lần trước làm rồi) → bỏ; đọc lại danh sách trước mỗi đơn vị
+  [ -n "${REPO:-}" ] && [ $i -gt 0 ] && { h2=$(bash "$(dirname "$0")/tai.sh" ds "$REPO" "$REL") && [ -n "$h2" ] && have=$h2; }
   miss=0; for f in $(jq -r '.clips[].file' <<<"$U"); do grep -qx "$f.mp4" <<<"$have" && grep -qx "$f.json" <<<"$have" || miss=1; done
   [ $miss = 0 ] && { echo "= $uid đã có, bỏ"; continue; }
   spf=$SPF; [ $done_f -gt 0 ] && spf=$(( done_s / done_f + 1 ))
