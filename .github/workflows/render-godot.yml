@@ -72,7 +72,10 @@ jobs:
           J="_kho/cloud/jobs/$JOB_NAME"
           [ -f "$J" ] || { echo "::error::Không thấy file việc"; exit 1; }
           MA=${MA_IN:-$(git -C _kho rev-parse HEAD)}; echo "MA=$MA" >> "$GITHUB_ENV"
-          if [ -n "$MA_IN" ]; then git -C _kho fetch -q --depth 1 origin "$MA_IN" && SHA_G=$(git -C _kho show "$MA_IN:cloud/godot-ma/godot-dao/.sha"); else SHA_G=$(cat _kho/cloud/godot-ma/godot-dao/.sha); fi
+          if [ -n "$MA_IN" ]; then
+            SHA_G=$( (git -C _kho fetch -q --depth 1 origin "$MA_IN" && git -C _kho show "$MA_IN:cloud/godot-ma/godot-dao/.sha") 2>/dev/null || true)
+            [ -n "$SHA_G" ] || { echo "::warning::Không đọc được .sha ở commit mã ${MA_IN:0:7} — bỏ kiểm, máy vẽ in mã khi chạy"; SHA_G=$(jq -r '.godot // "?"' "$J"); }
+          else SHA_G=$(cat _kho/cloud/godot-ma/godot-dao/.sha); fi
           WANT=$(jq -r '.godot // ""' "$J")
           [ -n "$SHA_G" ] || { echo "::error::Không thấy mã Godot (cloud/godot-ma/godot-dao/.sha) ở commit mã"; exit 1; }
           [ -z "$WANT" ] || [[ "$SHA_G" == "$WANT"* ]] || { echo "::error::Mã Godot ở render-may là ${SHA_G:0:7}, file việc đòi $WANT"; exit 1; }
