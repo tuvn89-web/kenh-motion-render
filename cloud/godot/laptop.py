@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""laptop.py — viết file .bat cho một máy Windows (laptop GPU) vẽ phần clip Godot của nó, ngoại tuyến, chạy lại được.
+r"""laptop.py — viết file .bat cho một máy Windows (laptop GPU) vẽ phần clip Godot của nó, ngoại tuyến, chạy lại được.
 
   python3 chia.py manifest.json --parts 20 --may laptop=0.35 --ra chia.json      # tách trọn cảnh cho laptop
   python3 laptop.py chia.json --may laptop --out SIM-T02-godot-v1 --ra laptop-T02   # → laptop-T02.bat + laptop-T02-clip.txt
@@ -8,6 +8,8 @@
 - Ra: <RA>\\<file>.mp4 + <file>.json — đúng tên như máy GitHub đẩy lên Release "godot-<out>". Khi có mạng: tải cả thư mục
   RA lên Release đó (trang Releases → Edit → kéo thả, hoặc gh release upload); trạm thấy clip đã có thì bỏ.
 - Clip đã có <file>.mp4 + <file>.json thì bỏ (tắt máy giữa chừng, mở lại .bat là làm tiếp).
+- Không xoá gì trên máy (luật laptop): khung PNG để ở <RA>\_khung\<đơn vị>\ (~2,7 MB/khung) — Cậu Cả tự xoá sau khi đã tải clip lên;
+  mp4 sai cỡ khung chuyển vào _log\ (đuôi .sai-co.mp4).
 - Đường dẫn (sửa ở đầu file .bat nếu khác): GODOT, PROJ (mã godot-dao ĐÚNG commit ghim), DATA (canh\\ meta\\ prep_<cảnh>\\), RA, FFMPEG.
 --bo-file: ghi thêm danh sách cảnh (dấu phẩy) để đưa vào "bo" của file việc GitHub — trạm khỏi vẽ trùng.
 """
@@ -46,13 +48,13 @@ L = [
     f'set "DATA={a.data}"',
     f'set "RA={a.goc_ra}\\{a.out}"',
     'set "FFMPEG=ffmpeg"',
-    'set "W=%RA%\\_khung"',
     'if not exist "%RA%\\_log" mkdir "%RA%\\_log"',
     'if not exist "%GODOT%" (echo Khong thay Godot: %GODOT% & pause & exit /b 1)',
     'if not exist "%PROJ%\\project.godot" (echo Khong thay du an Godot: %PROJ% & pause & exit /b 1)',
     'if not exist "%DATA%\\canh" (echo Khong thay du lieu canh: %DATA%\\canh & pause & exit /b 1)',
     'where %FFMPEG% > nul 2> nul || (echo Khong thay ffmpeg & pause & exit /b 1)',
     'echo Ma Godot: & type "%PROJ%\\.sha" 2> nul',
+    'if not exist "%PROJ%\\.godot" (echo Nhap du an lan dau... & "%GODOT%" --headless --path "%PROJ%" --import > "%RA%\\_log\\_import.txt" 2>&1)',
     'echo [%date% %time%] bat dau >> "%RA%\\_log\\_tien-do.txt"',
     'set /a XONG=0, LOI=0',
 ]
@@ -70,7 +72,8 @@ L += [
     "set MISS=0",
     'for %%c in (%CL%) do for /f "tokens=1 delims=:" %%a in ("%%c") do (if not exist "%RA%\\%%a.mp4" set MISS=1) & (if not exist "%RA%\\%%a.json" set MISS=1)',
     f'if "%MISS%"=="0" (echo = %I%/{len(units)} %S% k%K0% da co & exit /b 0)',
-    'if exist "%W%" rmdir /s /q "%W%"',
+    'set "W=%RA%\\_khung\\%S%_k%K0%"',
+    'if exist "%W%" move "%W%" "%W%_cu_%RANDOM%" > nul',
     'mkdir "%W%"',
     f'echo [%time%] %I%/{len(units)} %S% k%K0% : %N% khung',
     'set T0=%time%',
@@ -84,11 +87,10 @@ L += [
     ')',
     'for %%c in (%CL%) do for /f "tokens=1 delims=:" %%a in ("%%c") do (',
     '  for /f %%r in (\'ffprobe -v error -select_streams v:0 -show_entries stream^=width^,height -of csv^=p^=0 "%RA%\\%%a.mp4"\') do (',
-    f'    if not "%%r"=="{W},{H}" (echo   LOI: %%a.mp4 co %%r, can {W},{H} - cua so Godot bi thu nho? & del "%RA%\\%%a.mp4" & set /a LOI+=1)',
+    f'    if not "%%r"=="{W},{H}" (echo   LOI: %%a.mp4 co %%r, can {W},{H} - cua so Godot bi thu nho? & move /y "%RA%\\%%a.mp4" "%RA%\\_log\\%%a.sai-co.mp4" > nul & set /a LOI+=1)',
     '  )',
     ')',
     'echo [%T0% - %time%] %S% k%K0% %N% khung >> "%RA%\\_log\\_tien-do.txt"',
-    'rmdir /s /q "%W%"',
     "set /a XONG+=1",
     "exit /b 0",
 ]
