@@ -6,7 +6,12 @@
 # Cần GH_TOKEN đọc được repo.
 set -uo pipefail
 cmd=$1; R=$2; TAG=$3
-rid=$(gh api "repos/$R/releases/tags/$TAG" -q .id 2>/dev/null) || rid=""
+rid=""
+for i in 1 2 3 4 5; do   # 20 máy hỏi cùng lúc có thể vấp giới hạn API: thử lại thay vì coi là "không có Release"
+  out=$(gh api "repos/$R/releases/tags/$TAG" -q .id 2>&1) && { rid=$out; break; }
+  echo "$out" | grep -q "Not Found" && break
+  echo "hỏi Release $TAG lần $i hỏng: $(echo "$out" | head -1)" >&2; sleep $((i * 10 + RANDOM % 10))
+done
 case $cmd in
   ds)
     [ -n "$rid" ] || exit 0
