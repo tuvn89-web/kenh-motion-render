@@ -35,10 +35,14 @@ jobs:
       n: ${{ steps.p.outputs.n }}
       sha: ${{ steps.p.outputs.sha }}
     steps:
+      - name: Che tên kho, nhánh, việc trong log
+        run: |
+          for k in kho nhanh viec; do v=$(jq -r ".inputs.$k" "$GITHUB_EVENT_PATH"); echo "::add-mask::$v"; echo "${k^^}=$v" >> "$GITHUB_ENV"; done
+          v=$(jq -r .inputs.kho "$GITHUB_EVENT_PATH"); echo "::add-mask::${v#*/}"
       - uses: actions/checkout@v4
-        with: { repository: "${{ inputs.kho }}", ref: "${{ inputs.nhanh }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
+        with: { repository: "${{ env.KHO }}", ref: "${{ env.NHANH }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
       - id: p
-        env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", KHO: "${{ inputs.kho }}", VIEC: "${{ inputs.viec }}" }
+        env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}" }
         run: |
           N=$(bash tn/tram/chia.sh "$VIEC" 2>/dev/null | tail -1); [[ "$N" =~ ^[0-9]+$ ]] || { echo "::error::chia.sh không trả về số máy"; exit 1; }
           [ "$N" -gt 20 ] && N=20
@@ -56,12 +60,16 @@ jobs:
       max-parallel: 20
       matrix: { part: "${{ fromJSON(needs.plan.outputs.m) }}" }
     steps:
+      - name: Che tên kho, nhánh, việc trong log
+        run: |
+          for k in kho nhanh viec; do v=$(jq -r ".inputs.$k" "$GITHUB_EVENT_PATH"); echo "::add-mask::$v"; echo "${k^^}=$v" >> "$GITHUB_ENV"; done
+          v=$(jq -r .inputs.kho "$GITHUB_EVENT_PATH"); echo "::add-mask::${v#*/}"
       - uses: actions/checkout@v4
-        with: { repository: "${{ inputs.kho }}", ref: "${{ needs.plan.outputs.sha }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
+        with: { repository: "${{ env.KHO }}", ref: "${{ needs.plan.outputs.sha }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Làm phần của máy này
-        env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", KHO: "${{ inputs.kho }}", VIEC: "${{ inputs.viec }}", LAN: "${{ github.run_number }}" }
+        env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", LAN: "${{ github.run_number }}" }
         run: bash tn/tram/may.sh "$VIEC" ${{ matrix.part }} ${{ needs.plan.outputs.n }}
 
   xong:
@@ -70,7 +78,11 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     steps:
+      - name: Che tên kho, nhánh, việc trong log
+        run: |
+          for k in kho nhanh viec; do v=$(jq -r ".inputs.$k" "$GITHUB_EVENT_PATH"); echo "::add-mask::$v"; echo "${k^^}=$v" >> "$GITHUB_ENV"; done
+          v=$(jq -r .inputs.kho "$GITHUB_EVENT_PATH"); echo "::add-mask::${v#*/}"
       - uses: actions/checkout@v4
-        with: { repository: "${{ inputs.kho }}", ref: "${{ needs.plan.outputs.sha }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
-      - env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", KHO: "${{ inputs.kho }}", VIEC: "${{ inputs.viec }}", LAN: "${{ github.run_number }}" }
+        with: { repository: "${{ env.KHO }}", ref: "${{ needs.plan.outputs.sha }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
+      - env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", LAN: "${{ github.run_number }}" }
         run: bash tn/tram/xong.sh "$VIEC"
