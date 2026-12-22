@@ -1,0 +1,76 @@
+# Render cảnh 3D vẽ bằng trình duyệt (three.js, WebGL phần mềm) song song trên máy GitHub — repo công khai → không giới hạn phút.
+# File này chỉ là khung chạy máy; mã và dữ liệu nằm ở nhánh tài nguyên của repo riêng (đầu vào "kho" + "nhanh"):
+#   tram/chia.sh <việc>              → in số máy cần chạy (0–20) ở dòng cuối
+#   tram/may.sh  <việc> <máy> <tổng> → làm phần của máy đó, tự đẩy kết quả lên Release của repo riêng
+#   tram/xong.sh <việc>              → chạy một lần sau cùng
+# Log ở đây công khai: script chỉ in tiến độ chung (số thứ tự, giây), log đầy đủ nằm trong Release riêng.
+name: Render web 3D
+
+on:
+  workflow_dispatch:
+    inputs:
+      kho:
+        description: "Repo riêng chứa nhánh tài nguyên (chủ/repo)"
+        required: true
+      nhanh:
+        description: "Nhánh hoặc commit tài nguyên"
+        required: true
+      viec:
+        description: "Tên việc"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Chuẩn bị
+    runs-on: ubuntu-24.04
+    outputs:
+      m: ${{ steps.p.outputs.m }}
+      n: ${{ steps.p.outputs.n }}
+      sha: ${{ steps.p.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: "${{ inputs.kho }}", ref: "${{ inputs.nhanh }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
+      - id: p
+        env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", KHO: "${{ inputs.kho }}", VIEC: "${{ inputs.viec }}" }
+        run: |
+          N=$(bash tn/tram/chia.sh "$VIEC" 2>/dev/null | tail -1); [[ "$N" =~ ^[0-9]+$ ]] || { echo "::error::chia.sh không trả về số máy"; exit 1; }
+          [ "$N" -gt 20 ] && N=20
+          echo "n=$N" >> "$GITHUB_OUTPUT"; echo "m=$(jq -cn --argjson n "$N" '[range(0;$n)]')" >> "$GITHUB_OUTPUT"; echo "sha=$(git -C tn rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "$N máy"
+
+  may:
+    name: Máy ${{ matrix.part }}
+    needs: plan
+    if: needs.plan.outputs.n != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: { part: "${{ fromJSON(needs.plan.outputs.m) }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: "${{ inputs.kho }}", ref: "${{ needs.plan.outputs.sha }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Làm phần của máy này
+        env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", KHO: "${{ inputs.kho }}", VIEC: "${{ inputs.viec }}", LAN: "${{ github.run_number }}" }
+        run: bash tn/tram/may.sh "$VIEC" ${{ matrix.part }} ${{ needs.plan.outputs.n }}
+
+  xong:
+    name: Kiểm lại
+    needs: [plan, may]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: "${{ inputs.kho }}", ref: "${{ needs.plan.outputs.sha }}", token: "${{ secrets.KHO_TOKEN }}", path: tn }
+      - env: { GH_TOKEN: "${{ secrets.KHO_TOKEN }}", KHO: "${{ inputs.kho }}", VIEC: "${{ inputs.viec }}", LAN: "${{ github.run_number }}" }
+        run: bash tn/tram/xong.sh "$VIEC"
